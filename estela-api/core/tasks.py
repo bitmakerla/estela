@@ -294,8 +294,11 @@ def delete_data(pid, sid, jid, data_type):
 def launch_job(sid_, data_, data_expiry_days=None, token=None):
     spider = Spider.objects.get(sid=sid_)
     if spider.deleted:
-        # Celery Beat may still fire a cronjob whose spider a deploy removed.
-        logging.warning("launch_job: spider %s (sid=%s) was deleted, skipping", spider.name, sid_)
+        # Celery Beat has its own on/off flag; if it drifts from estela's,
+        # a deleted spider's cronjob can still fire.
+        logging.warning(
+            "launch_job: spider %s (sid=%s) was deleted, skipping", spider.name, sid_
+        )
         return
 
     if data_expiry_days is None:
