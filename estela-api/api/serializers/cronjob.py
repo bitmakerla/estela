@@ -1,6 +1,8 @@
 import logging
 
 from croniter import croniter
+from django.db import transaction
+from django.db.models import Q
 from rest_framework import serializers
 
 from api.mixins import ActionHandlerMixin
@@ -138,16 +140,60 @@ class SpiderCronJobCreateSerializer(serializers.ModelSerializer):
         return cronjob
 
 
+class SpiderCronJobEnvVarUpdateSerializer(serializers.Serializer):
+    evid = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Id of an env variable of this cron job, its spider or its project. "
+            "Without a value, its value is kept: so a masked variable stays as it is."
+        ),
+    )
+    name = serializers.CharField(max_length=1000, help_text="Env variable name.")
+    value = serializers.CharField(
+        max_length=12000,
+        required=False,
+        allow_null=True,
+        help_text="Env variable value. Leave it out to keep the value of evid.",
+    )
+    masked = serializers.BooleanField(
+        required=False, allow_null=True, help_text="Whether the value is masked."
+    )
+
+
 class SpiderCronJobUpdateSerializer(
     serializers.ModelSerializer,
     ActionHandlerMixin,
 ):
+    cargs = SpiderJobArgSerializer(
+        many=True,
+        required=False,
+        help_text="Cron job arguments. When sent, they replace the current ones.",
+    )
+    cenv_vars = SpiderCronJobEnvVarUpdateSerializer(
+        many=True,
+        required=False,
+        help_text="Cron job env variables. When sent, they replace the current ones.",
+    )
+    ctags = SpiderJobTagSerializer(
+        many=True,
+        required=False,
+        help_text="Cron job tags. When sent, they replace the current ones.",
+    )
+
     def validate(self, attrs):
         attrs = super(SpiderCronJobUpdateSerializer, self).validate(attrs)
         if "schedule" in attrs and not croniter.is_valid(attrs.get("schedule")):
             raise serializers.ValidationError(
                 {"schedule": "Value is not a valid cron schedule."}
             )
+        for field in ("cargs", "cenv_vars"):
+            names = [item["name"] for item in attrs.get(field) or []]
+            repeated = sorted({name for name in names if names.count(name) > 1})
+            if repeated:
+                raise serializers.ValidationError(
+                    {field: f"Repeated names: {', '.join(repeated)}."}
+                )
         return attrs
 
     class Meta:
@@ -160,7 +206,59 @@ class SpiderCronJobUpdateSerializer(
             "data_status",
             "data_expiry_days",
             "resource_tier",
+            "cargs",
+            "cenv_vars",
+            "ctags",
         )
+
+    def to_representation(self, instance):
+        if isinstance(instance, dict):
+            instance = instance["object"]
+        ret = super().to_representation(instance)
+        ret["cenv_vars"] = SpiderJobEnvVarSerializer(
+            instance.cenv_vars.all(), many=True
+        ).data
+        return ret
+
+    def _env_vars(self, cronjob, items):
+        """The cron job's new env variables, as (name, value, masked).
+
+        An item with a value sets it. An item with only an evid keeps the value
+        of that variable, which must belong to this cron job, its spider or its
+        project; a masked value stays masked, since nobody has seen it.
+        """
+        spider = cronjob.spider
+        env_vars = []
+        for item in items:
+            value = item.get("value")
+            masked = item.get("masked")
+            if value is not None:
+                env_vars.append((item["name"], value, bool(masked)))
+                continue
+            source = None
+            if item.get("evid"):
+                source = (
+                    SpiderJobEnvVar.objects.filter(evid=item["evid"])
+                    .filter(
+                        Q(cronjob=cronjob)
+                        | Q(spider=spider)
+                        | Q(project=spider.project)
+                    )
+                    .first()
+                )
+            if source is None:
+                raise serializers.ValidationError(
+                    {
+                        "cenv_vars": (
+                            f"{item['name']}: give a value, or the evid of a "
+                            "variable of this cron job, its spider or its project."
+                        )
+                    }
+                )
+            env_vars.append(
+                (item["name"], source.value, source.masked or bool(masked))
+            )
+        return env_vars
 
     def update(self, instance, validated_data):
         user = instance["user"]
@@ -171,46 +269,112 @@ class SpiderCronJobUpdateSerializer(
         data_status = validated_data.get("data_status", "")
         data_expiry_days = int(validated_data.get("data_expiry_days", 1))
         name = instance.name
-        description = ""
+        sche_job = f"Sche-Job-{instance.cjid}"
+        descriptions = []
+        changed = []
 
-        if "schedule" in validated_data:
-            instance.schedule = schedule
-            update_schedule(name, schedule)
-            description = f"changed the schedule of Sche-Job-{instance.cjid}."
+        with transaction.atomic():
+            if "schedule" in validated_data:
+                instance.schedule = schedule
+                update_schedule(name, schedule)
+                descriptions.append(f"changed the schedule of {sche_job}.")
+                changed.append("schedule")
 
-        if "status" in validated_data:
-            if status == SpiderCronJob.ACTIVE_STATUS:
-                if instance.spider.deleted:
-                    raise serializers.ValidationError(
-                        {"error": "Cannot enable: spider no longer exists in the project."}
+            if "status" in validated_data:
+                if status == SpiderCronJob.ACTIVE_STATUS:
+                    if instance.spider.deleted:
+                        raise serializers.ValidationError(
+                            {"error": "Cannot enable: spider no longer exists in the project."}
+                        )
+                    instance.status = status
+                    enable_cronjob(name)
+                    descriptions.append(f"enabled {sche_job}.")
+                    changed.append("status")
+                elif status == SpiderCronJob.DISABLED_STATUS:
+                    instance.status = status
+                    disable_cronjob(name)
+                    descriptions.append(f"disabled {sche_job}.")
+                    changed.append("status")
+
+            if (
+                "unique_collection" in validated_data
+                and instance.unique_collection != unique_collection
+            ):
+                instance.unique_collection = unique_collection
+                changed.append("unique collection")
+
+            if "data_status" in validated_data:
+                if data_status == DataStatus.PERSISTENT_STATUS:
+                    instance.data_status = DataStatus.PERSISTENT_STATUS
+                    descriptions.append(
+                        f"changed data persistence of {sche_job} to persistent."
                     )
-                instance.status = status
-                enable_cronjob(name)
-                description = f"enabled Sche-Job-{instance.cjid}."
-            elif status == SpiderCronJob.DISABLED_STATUS:
-                instance.status = status
-                disable_cronjob(name)
-                description = f"disabled Sche-Job-{instance.cjid}."
+                    changed.append("data persistence")
+                elif data_status == DataStatus.PENDING_STATUS and data_expiry_days > 0:
+                    instance.data_status = DataStatus.PENDING_STATUS
+                    instance.data_expiry_days = data_expiry_days
+                    descriptions.append(
+                        f"changed data persistence of {sche_job} to {data_expiry_days} days."
+                    )
+                    changed.append("data persistence")
 
-        if "unique_collection" in validated_data:
-            instance.unique_collection = unique_collection
+            if (
+                "resource_tier" in validated_data
+                and instance.resource_tier != validated_data["resource_tier"]
+            ):
+                instance.resource_tier = validated_data["resource_tier"]
+                descriptions.append(
+                    f"changed the resource tier of {sche_job} to {instance.resource_tier}."
+                )
+                changed.append("resource tier")
 
-        if "data_status" in validated_data:
-            if data_status == DataStatus.PERSISTENT_STATUS:
-                instance.data_status = DataStatus.PERSISTENT_STATUS
-                description = f"changed data persistence of Sche-Job-{instance.cjid} to persistent."
-            elif data_status == DataStatus.PENDING_STATUS and data_expiry_days > 0:
-                instance.data_status = DataStatus.PENDING_STATUS
-                instance.data_expiry_days = data_expiry_days
-                days_ = data_expiry_days
-                description = f"changed data persistence of Sche-Job-{instance.cjid} to {days_} days."
+            new_args = [(a["name"], a["value"]) for a in validated_data.get("cargs", [])]
+            old_args = list(instance.cargs.values_list("name", "value"))
+            if "cargs" in validated_data and sorted(new_args) != sorted(old_args):
+                instance.cargs.all().delete()
+                for arg in validated_data["cargs"]:
+                    SpiderJobArg.objects.create(
+                        cronjob=instance, name=arg["name"], value=arg["value"]
+                    )
+                descriptions.append(f"changed the arguments of {sche_job}.")
+                changed.append("arguments")
 
-        self.save_action(
-            user=user,
-            description=description,
-            project=instance.spider.project,
-        )
-        instance.save()
+            env_vars = self._env_vars(instance, validated_data.get("cenv_vars", []))
+            old_env_vars = list(instance.cenv_vars.values_list("name", "value", "masked"))
+            if "cenv_vars" in validated_data and sorted(env_vars) != sorted(old_env_vars):
+                instance.cenv_vars.all().delete()
+                for env_name, value, masked in env_vars:
+                    SpiderJobEnvVar.objects.create(
+                        cronjob=instance, name=env_name, value=value, masked=masked
+                    )
+                descriptions.append(f"changed the environment variables of {sche_job}.")
+                changed.append("environment variables")
+
+            new_tags = {t["name"] for t in validated_data.get("ctags", [])}
+            old_tags = set(instance.ctags.values_list("name", flat=True))
+            if "ctags" in validated_data and new_tags != old_tags:
+                tags = [
+                    SpiderJobTag.objects.get_or_create(name=tag["name"])[0]
+                    for tag in validated_data["ctags"]
+                ]
+                instance.ctags.set(tags)
+                descriptions.append(f"changed the tags of {sche_job}.")
+                changed.append("tags")
+
+            instance.save()
+
+        if len(changed) == 1 and descriptions:
+            description = descriptions[0]
+        elif changed:
+            description = f"updated {sche_job}: {', '.join(changed)}."
+        else:
+            description = ""
+        if description and self.context.get("record_activity", True):
+            self.save_action(
+                user=user,
+                description=description,
+                project=instance.spider.project,
+            )
         return instance
 
 

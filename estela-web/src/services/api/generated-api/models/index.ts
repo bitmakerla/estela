@@ -49,6 +49,7 @@ export * from './ResetPasswordRequest';
 export * from './Spider';
 export * from './SpiderCronJob';
 export * from './SpiderCronJobCreate';
+export * from './SpiderCronJobEnvVarUpdate';
 export * from './SpiderCronJobUpdate';
 export * from './SpiderJob';
 export * from './SpiderJobArg';

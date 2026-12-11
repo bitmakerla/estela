@@ -277,6 +277,9 @@ export interface ApiProjectsCronjobsRequest {
     pid: string;
     page?: number;
     pageSize?: number;
+    search?: string;
+    status?: ApiProjectsCronjobsStatusEnum;
+    spider?: number;
 }
 
 export interface ApiProjectsCurrentUsageRequest {
@@ -349,6 +352,13 @@ export interface ApiProjectsReadRequest {
 
 export interface ApiProjectsResourceStatusRequest {
     pid: string;
+}
+
+export interface ApiProjectsSpidersCronjobsCloneRequest {
+    cjid: number;
+    pid: string;
+    sid: string;
+    data: SpiderCronJobUpdate;
 }
 
 export interface ApiProjectsSpidersCronjobsCreateRequest {
@@ -1458,6 +1468,18 @@ export class ApiApi extends runtime.BaseAPI {
             queryParameters['page_size'] = requestParameters.pageSize;
         }
 
+        if (requestParameters.search !== undefined) {
+            queryParameters['search'] = requestParameters.search;
+        }
+
+        if (requestParameters.status !== undefined) {
+            queryParameters['status'] = requestParameters.status;
+        }
+
+        if (requestParameters.spider !== undefined) {
+            queryParameters['spider'] = requestParameters.spider;
+        }
+
         const headerParameters: runtime.HTTPHeaders = {};
 
         if (this.configuration && (this.configuration.username !== undefined || this.configuration.password !== undefined)) {
@@ -2014,6 +2036,54 @@ export class ApiApi extends runtime.BaseAPI {
      */
     async apiProjectsResourceStatus(requestParameters: ApiProjectsResourceStatusRequest): Promise<InlineResponse2004> {
         const response = await this.apiProjectsResourceStatusRaw(requestParameters);
+        return await response.value();
+    }
+
+    /**
+     * A copy of this cron job: arguments, env variables (masked values included), tags, schedule, retention and tier. The body takes the same fields as an update, applied to the copy; it starts active unless `status` says otherwise. An env variable of the source can be kept by its `evid`.
+     */
+    async apiProjectsSpidersCronjobsCloneRaw(requestParameters: ApiProjectsSpidersCronjobsCloneRequest): Promise<runtime.ApiResponse<SpiderCronJob>> {
+        if (requestParameters.cjid === null || requestParameters.cjid === undefined) {
+            throw new runtime.RequiredError('cjid','Required parameter requestParameters.cjid was null or undefined when calling apiProjectsSpidersCronjobsClone.');
+        }
+
+        if (requestParameters.pid === null || requestParameters.pid === undefined) {
+            throw new runtime.RequiredError('pid','Required parameter requestParameters.pid was null or undefined when calling apiProjectsSpidersCronjobsClone.');
+        }
+
+        if (requestParameters.sid === null || requestParameters.sid === undefined) {
+            throw new runtime.RequiredError('sid','Required parameter requestParameters.sid was null or undefined when calling apiProjectsSpidersCronjobsClone.');
+        }
+
+        if (requestParameters.data === null || requestParameters.data === undefined) {
+            throw new runtime.RequiredError('data','Required parameter requestParameters.data was null or undefined when calling apiProjectsSpidersCronjobsClone.');
+        }
+
+        const queryParameters: any = {};
+
+        const headerParameters: runtime.HTTPHeaders = {};
+
+        headerParameters['Content-Type'] = 'application/json';
+
+        if (this.configuration && (this.configuration.username !== undefined || this.configuration.password !== undefined)) {
+            headerParameters["Authorization"] = "Basic " + btoa(this.configuration.username + ":" + this.configuration.password);
+        }
+        const response = await this.request({
+            path: `/api/projects/{pid}/spiders/{sid}/cronjobs/{cjid}/clone`.replace(`{${"cjid"}}`, encodeURIComponent(String(requestParameters.cjid))).replace(`{${"pid"}}`, encodeURIComponent(String(requestParameters.pid))).replace(`{${"sid"}}`, encodeURIComponent(String(requestParameters.sid))),
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: SpiderCronJobUpdateToJSON(requestParameters.data),
+        });
+
+        return new runtime.JSONApiResponse(response, (jsonValue) => SpiderCronJobFromJSON(jsonValue));
+    }
+
+    /**
+     * A copy of this cron job: arguments, env variables (masked values included), tags, schedule, retention and tier. The body takes the same fields as an update, applied to the copy; it starts active unless `status` says otherwise. An env variable of the source can be kept by its `evid`.
+     */
+    async apiProjectsSpidersCronjobsClone(requestParameters: ApiProjectsSpidersCronjobsCloneRequest): Promise<SpiderCronJob> {
+        const response = await this.apiProjectsSpidersCronjobsCloneRaw(requestParameters);
         return await response.value();
     }
 
@@ -3476,4 +3546,13 @@ export class ApiApi extends runtime.BaseAPI {
         return await response.value();
     }
 
+}
+
+/**
+    * @export
+    * @enum {string}
+    */
+export enum ApiProjectsCronjobsStatusEnum {
+    Active = 'ACTIVE',
+    Disabled = 'DISABLED'
 }

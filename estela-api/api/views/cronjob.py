@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_yasg import openapi
@@ -15,7 +16,15 @@ from api.serializers.cronjob import (
     SpiderCronJobUpdateSerializer,
 )
 from core.cronjob import create_cronjob, disable_cronjob, run_cronjob_once
-from core.models import ApiKey, DataStatus, Spider, SpiderCronJob, Project
+from core.models import (
+    ApiKey,
+    DataStatus,
+    Project,
+    Spider,
+    SpiderCronJob,
+    SpiderJobArg,
+    SpiderJobEnvVar,
+)
 from core.tiers import DEFAULT_TIER
 
 
@@ -166,3 +175,89 @@ class SpiderCronJobViewSet(
 
         run_cronjob_once(cronjob.data)
         return Response(cronjob.data, status=status.HTTP_200_OK)
+
+    @swagger_auto_schema(
+        methods=["POST"],
+        request_body=SpiderCronJobUpdateSerializer,
+        responses={status.HTTP_201_CREATED: SpiderCronJobSerializer()},
+    )
+    @action(methods=["POST"], detail=True)
+    def clone(self, request, *args, **kwargs):
+        """A copy of this cron job: arguments, env variables (masked values included),
+        tags, schedule, retention and tier. The body takes the same fields as an update,
+        applied to the copy; it starts active unless `status` says otherwise. An env
+        variable of the source can be kept by its `evid`."""
+        source = self.get_object()
+        if source.spider.deleted:
+            return Response(
+                {"error": "Cannot clone: spider no longer exists in the project."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        overrides = SpiderCronJobUpdateSerializer(
+            {"object": source, "user": request.user}, data=request.data, partial=True
+        )
+        overrides.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            clone = SpiderCronJob.objects.create(
+                spider=source.spider,
+                schedule=source.schedule,
+                unique_collection=source.unique_collection,
+                data_status=source.data_status,
+                data_expiry_days=source.data_expiry_days,
+                resource_tier=source.resource_tier,
+            )
+            for arg in source.cargs.all():
+                SpiderJobArg.objects.create(
+                    cronjob=clone, name=arg.name, value=arg.value
+                )
+            evids = {}
+            for env_var in source.cenv_vars.all():
+                copy = SpiderJobEnvVar.objects.create(
+                    cronjob=clone,
+                    name=env_var.name,
+                    value=env_var.value,
+                    masked=env_var.masked,
+                )
+                evids[env_var.evid] = copy.evid
+            clone.ctags.set(source.ctags.all())
+            create_cronjob(
+                clone.name,
+                clone.key,
+                [{"name": a.name, "value": a.value} for a in clone.cargs.all()],
+                [],
+                [{"name": t.name} for t in clone.ctags.all()],
+                clone.schedule,
+                data_expiry_days=None
+                if clone.data_status == DataStatus.PERSISTENT_STATUS
+                else clone.data_expiry_days,
+                resource_tier=clone.resource_tier,
+            )
+
+            data = dict(request.data)
+            if data.get("cenv_vars"):
+                # The source's variables, by evid, mean their copies in the clone.
+                data["cenv_vars"] = [
+                    {
+                        **env_var,
+                        "evid": evids.get(env_var.get("evid"), env_var.get("evid")),
+                    }
+                    for env_var in data["cenv_vars"]
+                ]
+            changes = SpiderCronJobUpdateSerializer(
+                {"object": clone, "user": request.user},
+                data=data,
+                partial=True,
+                context={"record_activity": False},
+            )
+            changes.is_valid(raise_exception=True)
+            clone = changes.save()
+
+        self.save_action(
+            user=request.user,
+            description=f"cloned Sche-Job-{source.cjid} into Sche-Job-{clone.cjid}.",
+            project=source.spider.project,
+        )
+        return Response(
+            SpiderCronJobSerializer(clone).data, status=status.HTTP_201_CREATED
+        )

@@ -294,6 +294,22 @@ def delete_data(pid, sid, jid, data_type):
 def launch_job(sid_, data_, data_expiry_days=None, token=None):
     spider = Spider.objects.get(sid=sid_)
 
+    # A scheduled run reads its cron job as it is now, not the copy that was
+    # stored in the periodic task when the cron job was created: so editing a
+    # cron job's arguments, tags, data retention or tier reaches its next runs.
+    cjid = data_.get("cronjob")
+    cronjob = SpiderCronJob.objects.filter(cjid=cjid).first() if cjid else None
+    if cronjob:
+        data_["args"] = [
+            {"name": arg.name, "value": arg.value} for arg in cronjob.cargs.all()
+        ]
+        data_["tags"] = [{"name": tag.name} for tag in cronjob.ctags.all()]
+        data_["resource_tier"] = cronjob.resource_tier
+        if cronjob.data_status == DataStatus.PERSISTENT_STATUS:
+            data_expiry_days = None
+        else:
+            data_expiry_days = cronjob.data_expiry_days or 1
+
     if data_expiry_days is None:
         data_["data_status"] = DataStatus.PERSISTENT_STATUS
     else:
@@ -301,17 +317,14 @@ def launch_job(sid_, data_, data_expiry_days=None, token=None):
 
     resource_tier = data_.pop("resource_tier", None)
 
-    cjid = data_.get("cronjob")
-    if cjid:
-        cronjob = SpiderCronJob.objects.filter(cjid=cjid).first()
-        if cronjob:
-            cronjob_env_vars = {
-                ev.name: {"name": ev.name, "value": ev.value, "masked": ev.masked}
-                for ev in cronjob.cenv_vars.all()
-            }
-            extra_env_vars = {ev["name"]: ev for ev in data_.get("env_vars", [])}
-            cronjob_env_vars.update(extra_env_vars)
-            data_["env_vars"] = list(cronjob_env_vars.values())
+    if cronjob:
+        cronjob_env_vars = {
+            ev.name: {"name": ev.name, "value": ev.value, "masked": ev.masked}
+            for ev in cronjob.cenv_vars.all()
+        }
+        extra_env_vars = {ev["name"]: ev for ev in data_.get("env_vars", [])}
+        cronjob_env_vars.update(extra_env_vars)
+        data_["env_vars"] = list(cronjob_env_vars.values())
 
     serializer = SpiderJobCreateSerializer(data=data_)
     serializer.is_valid(raise_exception=True)
