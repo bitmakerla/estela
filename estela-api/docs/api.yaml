@@ -3018,6 +3018,36 @@ definitions:
           - XLARGE
           - HUGE
           - XHUGE
+  SpiderCronJobEnvVarUpdate:
+    description: Cron job env variables. When sent, they replace the current ones.
+    required:
+      - name
+    type: object
+    properties:
+      evid:
+        title: Evid
+        description: 'Id of an env variable of this cron job, its spider or its project.
+          Without a value, its value is kept: so a masked variable stays as it is.'
+        type: integer
+        x-nullable: true
+      name:
+        title: Name
+        description: Env variable name.
+        type: string
+        maxLength: 1000
+        minLength: 1
+      value:
+        title: Value
+        description: Env variable value. Leave it out to keep the value of evid.
+        type: string
+        maxLength: 12000
+        minLength: 1
+        x-nullable: true
+      masked:
+        title: Masked
+        description: Whether the value is masked.
+        type: boolean
+        x-nullable: true
   SpiderCronJobUpdate:
     type: object
     properties:
@@ -3069,6 +3099,21 @@ definitions:
           - XLARGE
           - HUGE
           - XHUGE
+      cargs:
+        description: Cron job arguments. When sent, they replace the current ones.
+        type: array
+        items:
+          $ref: '#/definitions/SpiderJobArg'
+      cenv_vars:
+        description: Cron job env variables. When sent, they replace the current ones.
+        type: array
+        items:
+          $ref: '#/definitions/SpiderCronJobEnvVarUpdate'
+      ctags:
+        description: Cron job tags. When sent, they replace the current ones.
+        type: array
+        items:
+          $ref: '#/definitions/SpiderJobTag'
   SpiderJobCreateEnvVar:
     description: Job env variables.
     required:
