@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { Button, Checkbox, Input, Layout, Modal, Radio, Row, Select, Space, Tag, Tooltip, message } from "antd";
 import type { CheckboxChangeEvent } from "antd/es/checkbox";
+import cronstrue from "cronstrue";
 
 import { ApiService } from "../../services";
 import {
+    SpiderCronJob,
     SpiderCronJobEnvVarUpdate,
     SpiderCronJobUpdate,
     SpiderCronJobUpdateResourceTierEnum,
+    SpiderCronJobUpdateStatusEnum,
     SpiderJobEnvVar,
 } from "../../services/api";
 import { invalidDataNotification } from "../../shared";
@@ -37,16 +40,19 @@ export interface EditableCronJob {
     tags: { name: string }[];
     resourceTier: string;
     uniqueCollection: boolean;
+    schedule?: string;
 }
 
 interface EditCronJobModalProps {
+    // "clone" creates a new cron job from this one, with the changes made in the form.
+    mode?: "edit" | "clone";
     open: boolean;
     projectId: string;
     spiderId: string;
     cronjobId: number;
     cronjob: EditableCronJob;
     onClose: () => void;
-    onSaved: () => void;
+    onSaved: (cronjob?: SpiderCronJob) => void;
 }
 
 const PROXY_ENV_VARS = [
@@ -64,7 +70,16 @@ const addButton =
 
 const isValidName = (name: string): boolean => name !== "" && name.indexOf(" ") == -1;
 
+const describe = (schedule: string): string => {
+    try {
+        return cronstrue.toString(schedule);
+    } catch {
+        return "Not a valid cron expression";
+    }
+};
+
 export function EditCronJobModal({
+    mode = "edit",
     open,
     projectId,
     spiderId,
@@ -84,6 +99,9 @@ export function EditCronJobModal({
     const [newEnvVar, setNewEnvVar] = useState<EnvVarRow>({ name: "", value: "", masked: false });
     const [newTag, setNewTag] = useState("");
     const [saving, setSaving] = useState(false);
+    const [schedule, setSchedule] = useState("");
+    const [enabled, setEnabled] = useState(true);
+    const cloning = mode === "clone";
 
     useEffect(() => {
         if (!open) return;
@@ -100,6 +118,8 @@ export function EditCronJobModal({
         setNewArg({ name: "", value: "" });
         setNewEnvVar({ name: "", value: "", masked: false });
         setNewTag("");
+        setSchedule(cronjob.schedule || "");
+        setEnabled(true);
     }, [open]);
 
     // Adding a name that is already there replaces it: that is how a value is changed.
@@ -155,12 +175,22 @@ export function EditCronJobModal({
             uniqueCollection,
         };
         setSaving(true);
-        apiService
-            .apiProjectsSpidersCronjobsUpdate({ pid: projectId, sid: spiderId, cjid: cronjobId, data })
+        const request = { pid: projectId, sid: spiderId, cjid: cronjobId };
+        const saved = cloning
+            ? apiService.apiProjectsSpidersCronjobsClone({
+                  ...request,
+                  data: {
+                      ...data,
+                      schedule: schedule.trim(),
+                      status: enabled ? SpiderCronJobUpdateStatusEnum.Active : SpiderCronJobUpdateStatusEnum.Disabled,
+                  },
+              })
+            : apiService.apiProjectsSpidersCronjobsUpdate({ ...request, data });
+        saved
             .then(
-                () => {
-                    message.success("Scheduled job updated");
-                    onSaved();
+                (response: SpiderCronJob | SpiderCronJobUpdate) => {
+                    message.success(cloning ? `Sche-Job-${response.cjid} created` : "Scheduled job updated");
+                    onSaved(cloning ? (response as SpiderCronJob) : undefined);
                 },
                 (error: unknown) => handleInvalidDataError(error),
             )
@@ -175,14 +205,40 @@ export function EditCronJobModal({
             centered
             width={520}
             open={open}
-            title={<p className="text-xl text-center mt-2 font-normal">EDIT SCHEDULED JOB</p>}
+            title={
+                <p className="text-xl text-center mt-2 font-normal">
+                    {cloning ? "CLONE SCHEDULED JOB" : "EDIT SCHEDULED JOB"}
+                </p>
+            }
             onCancel={onClose}
             footer={null}
         >
             <Content className="mx-4">
                 <p className="text-sm text-estela-black-medium">
-                    Changes apply from the next run. Jobs that already ran keep their settings.
+                    {cloning
+                        ? `A new scheduled job with the settings of Sche-Job-${cronjobId}, masked variables included. Change what you need before creating it.`
+                        : "Changes apply from the next run. Jobs that already ran keep their settings."}
                 </p>
+                {cloning && (
+                    <Content>
+                        <p className="text-base my-2">Schedule (UTC)</p>
+                        <Input
+                            size="large"
+                            className="border-estela-blue-full rounded-lg"
+                            placeholder="5 4 * * *"
+                            value={schedule}
+                            onChange={(e) => setSchedule(e.target.value)}
+                        />
+                        <p className="text-xs text-estela-black-medium mt-1">{describe(schedule)}</p>
+                        <Space direction="horizontal" className="mt-4 flex items-center">
+                            <p className="text-base mr-2">Enabled</p>
+                            <Radio.Group value={enabled} onChange={(e) => setEnabled(e.target.value)}>
+                                <Radio value={true}>Yes</Radio>
+                                <Radio value={false}>No</Radio>
+                            </Radio.Group>
+                        </Space>
+                    </Content>
+                )}
                 <Content>
                     <p className="text-base my-2">Resource Tier</p>
                     <Select className="w-full" size="large" value={resourceTier} onChange={setResourceTier}>
@@ -349,7 +405,7 @@ export function EditCronJobModal({
                     size="large"
                     className="w-48 h-12 mr-1 bg-estela-blue-full text-white hover:text-estela-blue-full hover:border-estela-blue-full rounded-lg"
                 >
-                    Save changes
+                    {cloning ? "Create" : "Save changes"}
                 </Button>
                 <Button
                     size="large"

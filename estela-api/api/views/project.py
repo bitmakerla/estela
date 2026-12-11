@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.core.paginator import Paginator
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Q, Subquery
 from django.shortcuts import get_object_or_404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -395,6 +395,36 @@ class ProjectViewSet(BaseViewSet, ActionHandlerMixin, viewsets.ModelViewSet):
             status=status.HTTP_200_OK,
         )
 
+    @staticmethod
+    def _filter_cronjobs(cronjobs, params):
+        cron_status = params.get("status")
+        if cron_status:
+            if cron_status not in (
+                SpiderCronJob.ACTIVE_STATUS,
+                SpiderCronJob.DISABLED_STATUS,
+            ):
+                raise ParseError({"status": "Use ACTIVE or DISABLED."})
+            cronjobs = cronjobs.filter(status=cron_status)
+        spider = params.get("spider")
+        if spider:
+            if not spider.isdigit():
+                raise ParseError({"spider": "Use the spider's numeric ID."})
+            cronjobs = cronjobs.filter(spider__sid=int(spider))
+        search = (params.get("search") or "").strip()
+        if search:
+            match = (
+                Q(spider__name__icontains=search)
+                | Q(cargs__name__icontains=search)
+                | Q(cargs__value__icontains=search)
+                | Q(ctags__name__icontains=search)
+            )
+            cjid = search.lower().removeprefix("sche-job-")
+            if cjid.isdigit():
+                match |= Q(cjid=int(cjid))
+            matching = cronjobs.filter(match).values("cjid")
+            cronjobs = cronjobs.filter(cjid__in=matching)
+        return cronjobs
+
     @swagger_auto_schema(
         methods=["GET"],
         manual_parameters=[
@@ -412,6 +442,31 @@ class ProjectViewSet(BaseViewSet, ActionHandlerMixin, viewsets.ModelViewSet):
                 type=openapi.TYPE_NUMBER,
                 required=False,
             ),
+            openapi.Parameter(
+                "search",
+                openapi.IN_QUERY,
+                description=(
+                    "Cron jobs whose spider name, argument name or value, or tag contains "
+                    "this text (case ignored), or whose ID it is."
+                ),
+                type=openapi.TYPE_STRING,
+                required=False,
+            ),
+            openapi.Parameter(
+                "status",
+                openapi.IN_QUERY,
+                description="Only cron jobs in this status.",
+                type=openapi.TYPE_STRING,
+                enum=[SpiderCronJob.ACTIVE_STATUS, SpiderCronJob.DISABLED_STATUS],
+                required=False,
+            ),
+            openapi.Parameter(
+                "spider",
+                openapi.IN_QUERY,
+                description="Only cron jobs of this spider (sid).",
+                type=openapi.TYPE_NUMBER,
+                required=False,
+            ),
         ],
         responses={status.HTTP_200_OK: ProjectCronJobSerializer()},
     )
@@ -425,6 +480,7 @@ class ProjectViewSet(BaseViewSet, ActionHandlerMixin, viewsets.ModelViewSet):
         spider_set = Spider.objects.filter(project=kwargs["pid"])
         sid_set = spider_set.values_list("pk", flat=True)
         cronjobs_set = SpiderCronJob.objects.filter(spider__in=sid_set, deleted=False)
+        cronjobs_set = self._filter_cronjobs(cronjobs_set, request.query_params)
         paginator_result = Paginator(cronjobs_set, page_size)
         page_result = paginator_result.page(page)
         results = SpiderCronJobSerializer(page_result, many=True)

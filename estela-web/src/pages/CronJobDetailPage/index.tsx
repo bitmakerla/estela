@@ -145,6 +145,7 @@ interface CronJobDetailPageState {
     modified: boolean;
     resourceTier: string;
     editVisible: boolean;
+    cloneVisible: boolean;
 }
 
 interface RouteParams {
@@ -192,6 +193,7 @@ export class CronJobDetailPage extends Component<RouteComponentProps<RouteParams
         modified: false,
         resourceTier: "",
         editVisible: false,
+        cloneVisible: false,
     };
     apiService = ApiService();
     projectId: string = this.props.match.params.projectId;
@@ -356,6 +358,8 @@ export class CronJobDetailPage extends Component<RouteComponentProps<RouteParams
                     dataStatus: response.dataStatus,
                     dataExpiryDays: response.dataExpiryDays == null ? 1 : response.dataExpiryDays,
                     loaded: true,
+                    // The list's Clone button opens this page with ?clone.
+                    cloneVisible: new URLSearchParams(this.props.location.search).has("clone"),
                     errorJobs: [...errorJobs],
                     completedJobs: [...completedJobs],
                     stoppedJobs: [...stoppedJobs],
@@ -933,6 +937,30 @@ export class CronJobDetailPage extends Component<RouteComponentProps<RouteParams
                             }}
                             onClose={() => this.setState({ editVisible: false })}
                             onSaved={this.reloadEditableFields}
+                        />
+                        <EditCronJobModal
+                            mode="clone"
+                            open={this.state.cloneVisible}
+                            projectId={this.projectId}
+                            spiderId={this.spiderId}
+                            cronjobId={this.cronjobId}
+                            cronjob={{
+                                args,
+                                envVars,
+                                tags,
+                                resourceTier: this.state.resourceTier,
+                                uniqueCollection: !!unique_collection,
+                                schedule: this.state.schedule,
+                            }}
+                            onClose={() => this.setState({ cloneVisible: false })}
+                            onSaved={(clone) => {
+                                this.setState({ cloneVisible: false });
+                                if (clone) {
+                                    window.location.assign(
+                                        `/projects/${this.projectId}/spiders/${this.spiderId}/cronjobs/${clone.cjid}`,
+                                    );
+                                }
+                            }}
                         />
                         <Row className="grid grid-cols-3 py-1 px-4 mt-4">
                             <Col>Sche-Job ID</Col>
@@ -1555,7 +1583,7 @@ export class CronJobDetailPage extends Component<RouteComponentProps<RouteParams
                                 </Col>
                                 <Col className="float-right flex gap-1">
                                     <Button
-                                        disabled={true}
+                                        onClick={() => this.setState({ cloneVisible: true })}
                                         icon={<Copy className="h-6 w-6 mr-2 text-sm" />}
                                         size="large"
                                         className="flex items-center stroke-white border-estela hover:stroke-estela bg-estela text-white hover:text-estela text-sm hover:border-estela rounded-md"

@@ -9,12 +9,15 @@ from core.models import (
     SpiderCronJob,
     SpiderJob,
     SpiderJobEnvVar,
+    SpiderJobTag,
 )
 from core.tasks import launch_job
 from tests.base import BaseTestCase
 
 
-class SpiderCronJobUpdate(BaseTestCase):
+class CronJobTestCase(BaseTestCase):
+    """A project, a spider and a cron job with an argument, two env vars and a tag."""
+
     resource = "cronjob-detail"
 
     def setUp(self):
@@ -63,6 +66,8 @@ class SpiderCronJobUpdate(BaseTestCase):
     def env_var(self, name):
         return self.cronjob.cenv_vars.get(name=name)
 
+
+class SpiderCronJobUpdate(CronJobTestCase):
     def test_replace_args_tags_and_tier(self):
         response = self.patch(
             {
@@ -228,3 +233,156 @@ class SpiderCronJobUpdate(BaseTestCase):
         self.assertEqual(job.data_status, DataStatus.PENDING_STATUS)
         self.assertEqual(job.data_expiry_days, 7)
         self.assertEqual(job.resource_tier, "SMALL")
+
+
+class ProjectCronJobFilters(BaseTestCase):
+    resource = "project-cronjobs"
+
+    def setUp(self):
+        super().setUp()
+        self.project = self.user.project_set.create(
+            name="daas", through_defaults={"permission": "OWNER"}
+        )
+        vtex = Spider.objects.create(project=self.project, name="vtex")
+        shopify = Spider.objects.create(project=self.project, name="shopify")
+        self.vtex_dia = self.cron(vtex, args={"store": "dia"}, tags=["ps-daas"])
+        self.vtex_exito = self.cron(
+            vtex, args={"store": "exito"}, tags=["ps-daas", "weekly"]
+        )
+        self.shopify = self.cron(shopify, args={}, tags=["ps-daas"], status="DISABLED")
+        self.spiders = {"vtex": vtex, "shopify": shopify}
+
+    def cron(self, spider, args, tags, status="ACTIVE"):
+        cron = SpiderCronJob.objects.create(
+            spider=spider, schedule="0 5 * * *", status=status
+        )
+        for name, value in args.items():
+            cron.cargs.create(name=name, value=value)
+        for tag in tags:
+            cron.ctags.add(SpiderJobTag.objects.get_or_create(name=tag)[0])
+        return cron
+
+    def ids(self, **params):
+        response = self.make_request(
+            method="GET",
+            url_kwargs={"pid": self.project.pid},
+            user=self.user,
+            params={"page": 1, "page_size": 50, **params},
+        )
+        return sorted(c["cjid"] for c in response["results"]), response["count"]
+
+    def test_no_filter_lists_all(self):
+        self.assertEqual(self.ids()[1], 3)
+
+    def test_search_by_spider_argument_tag_and_id(self):
+        self.assertEqual(
+            self.ids(search="VTEX")[0],
+            sorted([self.vtex_dia.cjid, self.vtex_exito.cjid]),
+        )
+        self.assertEqual(self.ids(search="exito"), ([self.vtex_exito.cjid], 1))
+        self.assertEqual(self.ids(search="weekly"), ([self.vtex_exito.cjid], 1))
+        self.assertEqual(
+            self.ids(search=str(self.shopify.cjid))[0], [self.shopify.cjid]
+        )
+        self.assertEqual(
+            self.ids(search=f"Sche-Job-{self.shopify.cjid}")[0], [self.shopify.cjid]
+        )
+
+    def test_a_cron_matching_twice_is_counted_once(self):
+        # "ps-daas" matches a tag of every cron job, and vtex_exito has two tags.
+        self.assertEqual(self.ids(search="daas")[1], 3)
+
+    def test_status_and_spider(self):
+        self.assertEqual(self.ids(status="DISABLED"), ([self.shopify.cjid], 1))
+        self.assertEqual(self.ids(spider=self.spiders["vtex"].sid)[1], 2)
+        self.assertEqual(
+            self.ids(spider=self.spiders["vtex"].sid, search="dia"),
+            ([self.vtex_dia.cjid], 1),
+        )
+
+    def test_bad_status_is_refused(self):
+        self.make_request(
+            method="GET",
+            url_kwargs={"pid": self.project.pid},
+            user=self.user,
+            params={"page": 1, "page_size": 10, "status": "PAUSED"},
+            status_code=400,
+        )
+
+
+class SpiderCronJobClone(CronJobTestCase):
+    def clone(self, data=None, status_code=201):
+        return self.make_request(
+            method="POST",
+            resource="cronjob-clone",
+            url_kwargs=self.url_kwargs,
+            user=self.user,
+            data=data or {},
+            status_code=status_code,
+        )
+
+    def test_clone_copies_everything(self):
+        response = self.clone()
+        clone = SpiderCronJob.objects.get(cjid=response["cjid"])
+        self.assertNotEqual(clone.cjid, self.cronjob.cjid)
+        self.assertEqual(clone.schedule, "0 5 * * *")
+        self.assertEqual(clone.status, SpiderCronJob.ACTIVE_STATUS)
+        self.assertEqual(
+            list(clone.cargs.values_list("name", "value")), [("city", "lima")]
+        )
+        self.assertEqual(
+            sorted(clone.cenv_vars.values_list("name", "value", "masked")),
+            [("MODE", "fast", False), ("TOKEN", "secret", True)],
+        )
+        self.assertEqual(list(clone.ctags.values_list("name", flat=True)), ["daily"])
+        self.assertTrue(PeriodicTask.objects.get(name=clone.name).enabled)
+        # The source is untouched.
+        self.assertEqual(self.cronjob.cargs.get().value, "lima")
+        self.assertEqual(
+            Activity.objects.latest("created").description,
+            f"cloned Sche-Job-{self.cronjob.cjid} into Sche-Job-{clone.cjid}.",
+        )
+
+    def test_clone_with_changes_keeps_source_secrets_by_evid(self):
+        token = self.env_var("TOKEN")
+        response = self.clone(
+            {
+                "schedule": "0 9 * * 1",
+                "cargs": [{"name": "city", "value": "cusco"}],
+                "cenv_vars": [{"evid": token.evid, "name": "TOKEN"}],
+                "status": "DISABLED",
+                "resource_tier": "SMALL",
+            }
+        )
+        clone = SpiderCronJob.objects.get(cjid=response["cjid"])
+        self.assertEqual(clone.schedule, "0 9 * * 1")
+        self.assertEqual(clone.status, SpiderCronJob.DISABLED_STATUS)
+        self.assertEqual(clone.resource_tier, "SMALL")
+        self.assertEqual(list(clone.cargs.values_list("value", flat=True)), ["cusco"])
+        self.assertEqual(
+            list(clone.cenv_vars.values_list("name", "value", "masked")),
+            [("TOKEN", "secret", True)],
+        )
+        task = PeriodicTask.objects.get(name=clone.name)
+        self.assertFalse(task.enabled)
+        self.assertEqual(task.crontab.day_of_week, "1")
+        # The source keeps its own variables.
+        self.assertEqual(self.cronjob.cenv_vars.count(), 2)
+
+    def test_invalid_changes_create_nothing(self):
+        count = SpiderCronJob.objects.count()
+        self.clone({"schedule": "not a cron"}, status_code=400)
+        self.clone({"cenv_vars": [{"name": "X"}]}, status_code=400)
+        self.assertEqual(SpiderCronJob.objects.count(), count)
+        self.assertEqual(PeriodicTask.objects.count(), 1)
+
+    def test_clone_runs_with_its_own_values(self):
+        response = self.clone({"cargs": [{"name": "city", "value": "piura"}]})
+        clone = SpiderCronJob.objects.get(cjid=response["cjid"])
+        task = PeriodicTask.objects.get(name=clone.name)
+        launch_job(*json.loads(task.args))
+        job = SpiderJob.objects.get(cronjob=clone)
+        self.assertEqual(list(job.args.values_list("value", flat=True)), ["piura"])
+        self.assertEqual(
+            list(job.env_vars.values_list("name", flat=True)), ["TOKEN", "MODE"]
+        )

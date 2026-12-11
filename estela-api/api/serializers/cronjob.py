@@ -369,7 +369,7 @@ class SpiderCronJobUpdateSerializer(
             description = f"updated {sche_job}: {', '.join(changed)}."
         else:
             description = ""
-        if description:
+        if description and self.context.get("record_activity", True):
             self.save_action(
                 user=user,
                 description=description,
