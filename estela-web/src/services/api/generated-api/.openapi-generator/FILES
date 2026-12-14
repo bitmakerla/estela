@@ -53,6 +53,7 @@ models/ResetPasswordRequest.ts
 models/Spider.ts
 models/SpiderCronJob.ts
 models/SpiderCronJobCreate.ts
+models/SpiderCronJobEnvVarUpdate.ts
 models/SpiderCronJobUpdate.ts
 models/SpiderJob.ts
 models/SpiderJobArg.ts

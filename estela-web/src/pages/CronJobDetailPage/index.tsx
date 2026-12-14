@@ -29,6 +29,7 @@ import cronstrue from "cronstrue";
 import { Link, RouteComponentProps } from "react-router-dom";
 
 import "./styles.scss";
+import { EditCronJobModal } from "./EditCronJobModal";
 import { ApiService } from "../../services";
 import Copy from "../../assets/icons/copy.svg";
 import Run from "../../assets/icons/play.svg";
@@ -143,6 +144,8 @@ interface CronJobDetailPageState {
     loading_status: boolean;
     modified: boolean;
     resourceTier: string;
+    editVisible: boolean;
+    cloneVisible: boolean;
 }
 
 interface RouteParams {
@@ -189,6 +192,8 @@ export class CronJobDetailPage extends Component<RouteComponentProps<RouteParams
         loading_status: false,
         modified: false,
         resourceTier: "",
+        editVisible: false,
+        cloneVisible: false,
     };
     apiService = ApiService();
     projectId: string = this.props.match.params.projectId;
@@ -353,6 +358,8 @@ export class CronJobDetailPage extends Component<RouteComponentProps<RouteParams
                     dataStatus: response.dataStatus,
                     dataExpiryDays: response.dataExpiryDays == null ? 1 : response.dataExpiryDays,
                     loaded: true,
+                    // The list's Clone button opens this page with ?clone.
+                    cloneVisible: new URLSearchParams(this.props.location.search).has("clone"),
                     errorJobs: [...errorJobs],
                     completedJobs: [...completedJobs],
                     stoppedJobs: [...stoppedJobs],
@@ -370,6 +377,30 @@ export class CronJobDetailPage extends Component<RouteComponentProps<RouteParams
             },
         );
     }
+
+    reloadEditableFields = (): void => {
+        const requestParams: ApiProjectsSpidersCronjobsReadRequest = {
+            pid: this.projectId,
+            sid: this.spiderId,
+            cjid: this.cronjobId,
+        };
+        this.apiService.apiProjectsSpidersCronjobsRead(requestParams).then(
+            (response: SpiderCronJob) => {
+                this.setState({
+                    args: [...(response.cargs || [])],
+                    envVars: [...(response.cenvVars || [])],
+                    tags: [...(response.ctags || [])],
+                    unique_collection: response.uniqueCollection,
+                    resourceTier: response.resourceTier || "",
+                    editVisible: false,
+                });
+            },
+            (error: unknown) => {
+                error;
+                resourceNotAllowedNotification();
+            },
+        );
+    };
 
     handleInputChange = (event: string): void => {
         this.setState({ new_schedule: event });
@@ -880,7 +911,57 @@ export class CronJobDetailPage extends Component<RouteComponentProps<RouteParams
                         </Space>
                     </Card>
                     <Card className="w-full col-span-2" style={{ borderRadius: "8px" }} bordered={false}>
-                        <Text className="py-2 m-4 text-estela-black-medium font-medium text-base">DETAILS</Text>
+                        <Space direction="horizontal" className="flow-root items-center mx-4 w-full">
+                            <Text className="float-left py-2 text-estela-black-medium font-medium text-base">
+                                DETAILS
+                            </Text>
+                            <Button
+                                icon={<Edit className="flex h-6 w-6" />}
+                                onClick={() => this.setState({ editVisible: true })}
+                                size="large"
+                                title="Edit arguments, environment variables, tags and more"
+                                className="float-right stroke-estela-blue-full border-none"
+                            ></Button>
+                        </Space>
+                        <EditCronJobModal
+                            open={this.state.editVisible}
+                            projectId={this.projectId}
+                            spiderId={this.spiderId}
+                            cronjobId={this.cronjobId}
+                            cronjob={{
+                                args,
+                                envVars,
+                                tags,
+                                resourceTier: this.state.resourceTier,
+                                uniqueCollection: !!unique_collection,
+                            }}
+                            onClose={() => this.setState({ editVisible: false })}
+                            onSaved={this.reloadEditableFields}
+                        />
+                        <EditCronJobModal
+                            mode="clone"
+                            open={this.state.cloneVisible}
+                            projectId={this.projectId}
+                            spiderId={this.spiderId}
+                            cronjobId={this.cronjobId}
+                            cronjob={{
+                                args,
+                                envVars,
+                                tags,
+                                resourceTier: this.state.resourceTier,
+                                uniqueCollection: !!unique_collection,
+                                schedule: this.state.schedule,
+                            }}
+                            onClose={() => this.setState({ cloneVisible: false })}
+                            onSaved={(clone) => {
+                                this.setState({ cloneVisible: false });
+                                if (clone) {
+                                    window.location.assign(
+                                        `/projects/${this.projectId}/spiders/${this.spiderId}/cronjobs/${clone.cjid}`,
+                                    );
+                                }
+                            }}
+                        />
                         <Row className="grid grid-cols-3 py-1 px-4 mt-4">
                             <Col>Sche-Job ID</Col>
                             <Col>{this.cronjobId}</Col>
@@ -1502,7 +1583,7 @@ export class CronJobDetailPage extends Component<RouteComponentProps<RouteParams
                                 </Col>
                                 <Col className="float-right flex gap-1">
                                     <Button
-                                        disabled={true}
+                                        onClick={() => this.setState({ cloneVisible: true })}
                                         icon={<Copy className="h-6 w-6 mr-2 text-sm" />}
                                         size="large"
                                         className="flex items-center stroke-white border-estela hover:stroke-estela bg-estela text-white hover:text-estela text-sm hover:border-estela rounded-md"
@@ -1540,6 +1621,7 @@ export class CronJobDetailPage extends Component<RouteComponentProps<RouteParams
                             </Row>
                             <Row className="lg:mx-10 mx-6">
                                 <Tabs
+                                    className="w-full"
                                     size="middle"
                                     defaultActiveKey={"1"}
                                     items={[

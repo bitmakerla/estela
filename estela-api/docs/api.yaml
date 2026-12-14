@@ -636,6 +636,25 @@ paths:
           description: Number of results to return per page.
           required: false
           type: number
+        - name: search
+          in: query
+          description: Cron jobs whose spider name, argument name or value, or tag
+            contains this text (case ignored), or whose ID it is.
+          required: false
+          type: string
+        - name: status
+          in: query
+          description: Only cron jobs in this status.
+          required: false
+          type: string
+          enum:
+            - ACTIVE
+            - DISABLED
+        - name: spider
+          in: query
+          description: Only cron jobs of this spider (sid).
+          required: false
+          type: number
       responses:
         '200':
           description: ''
@@ -1099,6 +1118,41 @@ paths:
       responses:
         '204':
           description: Cronjob deleted
+      tags:
+        - api
+    parameters:
+      - name: cjid
+        in: path
+        description: A unique integer value identifying this cron job.
+        required: true
+        type: integer
+      - name: pid
+        in: path
+        required: true
+        type: string
+      - name: sid
+        in: path
+        required: true
+        type: string
+  /api/projects/{pid}/spiders/{sid}/cronjobs/{cjid}/clone:
+    post:
+      operationId: api_projects_spiders_cronjobs_clone
+      description: |-
+        A copy of this cron job: arguments, env variables (masked values included),
+        tags, schedule, retention and tier. The body takes the same fields as an update,
+        applied to the copy; it starts active unless `status` says otherwise. An env
+        variable of the source can be kept by its `evid`.
+      parameters:
+        - name: data
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/SpiderCronJobUpdate'
+      responses:
+        '201':
+          description: ''
+          schema:
+            $ref: '#/definitions/SpiderCronJob'
       tags:
         - api
     parameters:
@@ -3018,6 +3072,36 @@ definitions:
           - XLARGE
           - HUGE
           - XHUGE
+  SpiderCronJobEnvVarUpdate:
+    description: Cron job env variables. When sent, they replace the current ones.
+    required:
+      - name
+    type: object
+    properties:
+      evid:
+        title: Evid
+        description: 'Id of an env variable of this cron job, its spider or its project.
+          Without a value, its value is kept: so a masked variable stays as it is.'
+        type: integer
+        x-nullable: true
+      name:
+        title: Name
+        description: Env variable name.
+        type: string
+        maxLength: 1000
+        minLength: 1
+      value:
+        title: Value
+        description: Env variable value. Leave it out to keep the value of evid.
+        type: string
+        maxLength: 12000
+        minLength: 1
+        x-nullable: true
+      masked:
+        title: Masked
+        description: Whether the value is masked.
+        type: boolean
+        x-nullable: true
   SpiderCronJobUpdate:
     type: object
     properties:
@@ -3069,6 +3153,21 @@ definitions:
           - XLARGE
           - HUGE
           - XHUGE
+      cargs:
+        description: Cron job arguments. When sent, they replace the current ones.
+        type: array
+        items:
+          $ref: '#/definitions/SpiderJobArg'
+      cenv_vars:
+        description: Cron job env variables. When sent, they replace the current ones.
+        type: array
+        items:
+          $ref: '#/definitions/SpiderCronJobEnvVarUpdate'
+      ctags:
+        description: Cron job tags. When sent, they replace the current ones.
+        type: array
+        items:
+          $ref: '#/definitions/SpiderJobTag'
   SpiderJobCreateEnvVar:
     description: Job env variables.
     required:

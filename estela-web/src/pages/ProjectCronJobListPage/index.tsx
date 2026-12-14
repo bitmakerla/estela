@@ -1,5 +1,19 @@
 import React, { Component, ReactElement } from "react";
-import { Layout, Pagination, Row, Space, Table, Col, Button, Switch, Tag, message, ConfigProvider } from "antd";
+import {
+    Layout,
+    Pagination,
+    Row,
+    Space,
+    Table,
+    Col,
+    Button,
+    Switch,
+    Tag,
+    message,
+    ConfigProvider,
+    Input,
+    Select,
+} from "antd";
 import { Link, RouteComponentProps } from "react-router-dom";
 import "./styles.scss";
 import history from "../../history";
@@ -10,11 +24,13 @@ import {
     ApiProjectsSpidersCronjobsRunOnceRequest,
     SpiderCronJobUpdateStatusEnum,
     ApiProjectsCronjobsRequest,
+    ApiProjectsCronjobsStatusEnum,
     SpiderCronJobStatusEnum,
     ApiProjectsReadRequest,
     ProjectCronJob,
     SpiderCronJob,
     Project,
+    Spider,
 } from "../../services/api";
 import {
     resourceNotAllowedNotification,
@@ -71,6 +87,10 @@ interface ProjectCronJobListPageState {
     current: number;
     loading: boolean;
     page: number;
+    search: string;
+    statusFilter: ApiProjectsCronjobsStatusEnum | undefined;
+    spiderFilter: number | undefined;
+    spiders: Spider[];
 }
 
 export class ProjectCronJobListPage extends Component<RouteComponentProps<RouteParams>, ProjectCronJobListPageState> {
@@ -84,7 +104,13 @@ export class ProjectCronJobListPage extends Component<RouteComponentProps<RouteP
         current: 0,
         loading: false,
         page: 1,
+        search: "",
+        statusFilter: undefined,
+        spiderFilter: undefined,
+        spiders: [],
     };
+    searchTimer: ReturnType<typeof setTimeout> | undefined;
+    lastRequest = 0;
 
     apiService = ApiService();
     projectId: string = this.props.match.params.projectId;
@@ -229,17 +255,42 @@ export class ProjectCronJobListPage extends Component<RouteComponentProps<RouteP
                 resourceNotAllowedNotification();
             },
         );
+        this.apiService.apiProjectsSpidersList({ pid: this.projectId, pageSize: 100 }).then(
+            (response) => this.setState({ spiders: response.results }),
+            () => undefined,
+        );
         this.getCronJobs(this.state.page);
     }
 
+    componentWillUnmount(): void {
+        if (this.searchTimer) clearTimeout(this.searchTimer);
+    }
+
+    onSearchChange = (search: string): void => {
+        this.setState({ search });
+        if (this.searchTimer) clearTimeout(this.searchTimer);
+        this.searchTimer = setTimeout(() => this.onFilterChange(), 300);
+    };
+
+    onFilterChange = (): void => {
+        this.setState({ page: 1, selectedRows: [] }, () => this.getCronJobs(1));
+    };
+
     getCronJobs = async (page: number): Promise<void> => {
+        const { search, statusFilter, spiderFilter } = this.state;
         const requestParams: ApiProjectsCronjobsRequest = {
             pid: this.projectId,
             page,
             pageSize: this.PAGE_SIZE,
+            search: search.trim() || undefined,
+            status: statusFilter,
+            spider: spiderFilter,
         };
+        // Typing fires several searches: only the answer to the last one is shown.
+        const request = ++this.lastRequest;
 
         await this.apiService.apiProjectsCronjobs(requestParams).then((response: ProjectCronJob) => {
+            if (request !== this.lastRequest) return;
             const data = response.results.map((cronjob: SpiderCronJob, iterator: number) => ({
                 key: iterator,
                 info: { spider: cronjob.spider, cid: cronjob.cjid },
@@ -348,7 +399,9 @@ export class ProjectCronJobListPage extends Component<RouteComponentProps<RouteP
     };
 
     render(): JSX.Element {
-        const { loadedCronjobs, cronjobs, selectedRows, count, current } = this.state;
+        const { loadedCronjobs, cronjobs, selectedRows, count, current, search, statusFilter, spiderFilter, spiders } =
+            this.state;
+        const filtering = !!search.trim() || !!statusFilter || !!spiderFilter;
         return (
             <Content className="bg-metal rounded-2xl">
                 {loadedCronjobs ? (
@@ -368,7 +421,59 @@ export class ProjectCronJobListPage extends Component<RouteComponentProps<RouteP
                                     </Col>
                                 </Row>
                                 <Content className="bg-white rounded-lg p-4">
-                                    <ConfigProvider renderEmpty={() => <p>No scheduled jobs yet.</p>}>
+                                    <Row className="flex flex-wrap gap-2 mb-4">
+                                        <Input.Search
+                                            allowClear
+                                            className="w-80"
+                                            placeholder="Search by spider, argument, tag or ID"
+                                            value={search}
+                                            onChange={(e) => this.onSearchChange(e.target.value)}
+                                            onSearch={() => this.onFilterChange()}
+                                        />
+                                        <Select
+                                            allowClear
+                                            showSearch
+                                            optionFilterProp="children"
+                                            className="w-56"
+                                            placeholder="All spiders"
+                                            value={spiderFilter}
+                                            onChange={(sid?: number) =>
+                                                this.setState({ spiderFilter: sid }, this.onFilterChange)
+                                            }
+                                        >
+                                            {spiders.map((spider) => (
+                                                <Select.Option key={spider.sid} value={spider.sid}>
+                                                    {spider.name}
+                                                </Select.Option>
+                                            ))}
+                                        </Select>
+                                        <Select
+                                            allowClear
+                                            className="w-40"
+                                            placeholder="Any status"
+                                            value={statusFilter}
+                                            onChange={(value?: ApiProjectsCronjobsStatusEnum) =>
+                                                this.setState({ statusFilter: value }, this.onFilterChange)
+                                            }
+                                        >
+                                            <Select.Option value={ApiProjectsCronjobsStatusEnum.Active}>
+                                                Enabled
+                                            </Select.Option>
+                                            <Select.Option value={ApiProjectsCronjobsStatusEnum.Disabled}>
+                                                Disabled
+                                            </Select.Option>
+                                        </Select>
+                                        {filtering && (
+                                            <span className="self-center text-estela-black-medium">
+                                                {count} {count === 1 ? "match" : "matches"}
+                                            </span>
+                                        )}
+                                    </Row>
+                                    <ConfigProvider
+                                        renderEmpty={() => (
+                                            <p>{filtering ? "No scheduled jobs match." : "No scheduled jobs yet."}</p>
+                                        )}
+                                    >
                                         <Table
                                             rowSelection={{
                                                 type: "checkbox",
@@ -403,6 +508,20 @@ export class ProjectCronJobListPage extends Component<RouteComponentProps<RouteP
                                             className="bg-estela-blue-low border-estela-blue-low text-estela-blue-full hover:bg-estela-blue-low hover:text-estela-blue-full hover:border-estela-blue-full rounded-2xl"
                                         >
                                             Run once
+                                        </Button>
+                                        <Button
+                                            disabled={selectedRows.length !== 1}
+                                            onClick={() => {
+                                                const { info } = selectedRows[0] as SpiderCronJobData & {
+                                                    info: BaseInfo;
+                                                };
+                                                history.push(
+                                                    `/projects/${this.projectId}/spiders/${info.spider.sid}/cronjobs/${info.cid}?clone`,
+                                                );
+                                            }}
+                                            className="bg-estela-blue-low border-estela-blue-low text-estela-blue-full hover:bg-estela-blue-low hover:text-estela-blue-full hover:border-estela-blue-full rounded-2xl"
+                                        >
+                                            Clone
                                         </Button>
                                     </Space>
                                 </Row>

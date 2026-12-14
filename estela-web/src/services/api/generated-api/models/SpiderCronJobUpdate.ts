@@ -13,6 +13,21 @@
  */
 
 import { exists, mapValues } from '../runtime';
+import {
+    SpiderCronJobEnvVarUpdate,
+    SpiderCronJobEnvVarUpdateFromJSON,
+    SpiderCronJobEnvVarUpdateFromJSONTyped,
+    SpiderCronJobEnvVarUpdateToJSON,
+    SpiderJobArg,
+    SpiderJobArgFromJSON,
+    SpiderJobArgFromJSONTyped,
+    SpiderJobArgToJSON,
+    SpiderJobTag,
+    SpiderJobTagFromJSON,
+    SpiderJobTagFromJSONTyped,
+    SpiderJobTagToJSON,
+} from './';
+
 /**
  * 
  * @export
@@ -61,6 +76,24 @@ export interface SpiderCronJobUpdate {
      * @memberof SpiderCronJobUpdate
      */
     resourceTier?: SpiderCronJobUpdateResourceTierEnum;
+    /**
+     * Cron job arguments. When sent, they replace the current ones.
+     * @type {Array<SpiderJobArg>}
+     * @memberof SpiderCronJobUpdate
+     */
+    cargs?: Array<SpiderJobArg>;
+    /**
+     * Cron job env variables. When sent, they replace the current ones.
+     * @type {Array<SpiderCronJobEnvVarUpdate>}
+     * @memberof SpiderCronJobUpdate
+     */
+    cenvVars?: Array<SpiderCronJobEnvVarUpdate>;
+    /**
+     * Cron job tags. When sent, they replace the current ones.
+     * @type {Array<SpiderJobTag>}
+     * @memberof SpiderCronJobUpdate
+     */
+    ctags?: Array<SpiderJobTag>;
 }
 
 /**
@@ -109,6 +142,9 @@ export function SpiderCronJobUpdateFromJSONTyped(json: any, ignoreDiscriminator:
         'dataStatus': !exists(json, 'data_status') ? undefined : json['data_status'],
         'dataExpiryDays': !exists(json, 'data_expiry_days') ? undefined : json['data_expiry_days'],
         'resourceTier': !exists(json, 'resource_tier') ? undefined : json['resource_tier'],
+        'cargs': !exists(json, 'cargs') ? undefined : ((json['cargs'] as Array<any>).map(SpiderJobArgFromJSON)),
+        'cenvVars': !exists(json, 'cenv_vars') ? undefined : ((json['cenv_vars'] as Array<any>).map(SpiderCronJobEnvVarUpdateFromJSON)),
+        'ctags': !exists(json, 'ctags') ? undefined : ((json['ctags'] as Array<any>).map(SpiderJobTagFromJSON)),
     };
 }
 
@@ -127,6 +163,9 @@ export function SpiderCronJobUpdateToJSON(value?: SpiderCronJobUpdate | null): a
         'data_status': value.dataStatus,
         'data_expiry_days': value.dataExpiryDays,
         'resource_tier': value.resourceTier,
+        'cargs': value.cargs === undefined ? undefined : ((value.cargs as Array<any>).map(SpiderJobArgToJSON)),
+        'cenv_vars': value.cenvVars === undefined ? undefined : ((value.cenvVars as Array<any>).map(SpiderCronJobEnvVarUpdateToJSON)),
+        'ctags': value.ctags === undefined ? undefined : ((value.ctags as Array<any>).map(SpiderJobTagToJSON)),
     };
 }
 
