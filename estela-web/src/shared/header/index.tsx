@@ -18,6 +18,7 @@ import Settings from "../../assets/icons/setting.svg";
 import Logout from "../../assets/icons/logout.svg";
 import Circle from "../../assets/icons/ellipse.svg";
 import userDropdownSideNavItems from "ExternalComponents/DropdownComponent";
+import { onRailAccountChange } from "../bitmakerRail";
 
 const { Header, Content } = Layout;
 type MenuItem = Required<MenuProps>["items"][number];
@@ -31,6 +32,8 @@ interface HeaderState {
     loaded: boolean;
     path: string;
     news: boolean;
+    /** The Bitmaker rail shows its own "Sign out": the header's Logout would be a second one. */
+    railSignOut: boolean;
 }
 
 export class CustomHeader extends Component<HeaderProps, HeaderState> {
@@ -39,16 +42,17 @@ export class CustomHeader extends Component<HeaderProps, HeaderState> {
         loaded: false,
         path: "",
         news: false,
+        railSignOut: false,
     };
     timer: NodeJS.Timeout | undefined;
+    stopRailListener: (() => void) | undefined;
 
     async componentDidMount() {
         userDropdownSideNavItems.forEach((element: MenuItem) => {
             this.itemsUser?.push(element);
         });
-        const key_logout = this.itemsUser?.length;
-        this.itemsUser?.push({
-            key: `${key_logout && key_logout + 1}`,
+        this.logoutItem = {
+            key: `${(this.itemsUser?.length ?? 0) + 1}`,
             label: (
                 <Content className="stroke-black hover:stroke-estela hover:bg-button-hover rounded">
                     <Link to={""} className="flex items-center hover:text-estela-blue-full" onClick={this.logout}>
@@ -58,7 +62,8 @@ export class CustomHeader extends Component<HeaderProps, HeaderState> {
                 </Content>
             ),
             style: { backgroundColor: "white" },
-        });
+        };
+        this.stopRailListener = onRailAccountChange((railSignOut) => this.setState({ railSignOut }));
         this.getNotifications();
         this.setState({ path: document.location.pathname });
         this.timer = setInterval(() => {
@@ -68,7 +73,16 @@ export class CustomHeader extends Component<HeaderProps, HeaderState> {
 
     componentWillUnmount() {
         clearInterval(this.timer);
+        this.stopRailListener?.();
     }
+
+    logoutItem: MenuItem | undefined;
+
+    userMenuItems = (): MenuProps["items"] => {
+        const items = [...(this.itemsUser ?? [])];
+        if (this.logoutItem && !this.state.railSignOut) items.push(this.logoutItem);
+        return items;
+    };
 
     apiService = ApiService();
     static contextType = UserContext;
@@ -315,22 +329,36 @@ export class CustomHeader extends Component<HeaderProps, HeaderState> {
                                 >
                                     {this.renderNotificationIcon(path === "/notifications/inbox", news)}
                                 </Dropdown>
-                                <Dropdown menu={{ items: this.itemsUser }} trigger={["click"]}>
-                                    <a className="flex hover:bg-estela-blue-low hover:text-estela-blue-full text-estela-blue-full h-14 px-5 rounded-lg">
-                                        <div className="flex gap-5">
-                                            <User className="stroke-estela rounded-full bg-white h-9 w-9 p-1 my-auto" />
-                                            <Row className="grid grid-cols-1 my-auto" align="middle">
-                                                <Col className="font-medium text-base h-6">{this.getUser()}</Col>
-                                                {this.getUserRole() !== "" && (
-                                                    <Col className="text-estela-black-medium capitalize text-sm h-6">
-                                                        {this.getUserRole()}
-                                                    </Col>
-                                                )}
-                                            </Row>
-                                            <ArrowDown className="stroke-estela h-5 w-4 my-auto" />
-                                        </div>
-                                    </a>
-                                </Dropdown>
+                                {this.state.railSignOut ? (
+                                    // The Bitmaker rail shows who is signed in (its avatar) and the
+                                    // sign-out: here only estela's own settings remain, behind a gear.
+                                    <Dropdown menu={{ items: this.userMenuItems() }} trigger={["click"]}>
+                                        <a
+                                            className="flex items-center hover:bg-estela-blue-low h-14 px-4 rounded-lg"
+                                            title="Settings"
+                                            aria-label="Settings"
+                                        >
+                                            <Settings className="stroke-estela h-7 w-7" />
+                                        </a>
+                                    </Dropdown>
+                                ) : (
+                                    <Dropdown menu={{ items: this.userMenuItems() }} trigger={["click"]}>
+                                        <a className="flex hover:bg-estela-blue-low hover:text-estela-blue-full text-estela-blue-full h-14 px-5 rounded-lg">
+                                            <div className="flex gap-5">
+                                                <User className="stroke-estela rounded-full bg-white h-9 w-9 p-1 my-auto" />
+                                                <Row className="grid grid-cols-1 my-auto" align="middle">
+                                                    <Col className="font-medium text-base h-6">{this.getUser()}</Col>
+                                                    {this.getUserRole() !== "" && (
+                                                        <Col className="text-estela-black-medium capitalize text-sm h-6">
+                                                            {this.getUserRole()}
+                                                        </Col>
+                                                    )}
+                                                </Row>
+                                                <ArrowDown className="stroke-estela h-5 w-4 my-auto" />
+                                            </div>
+                                        </a>
+                                    </Dropdown>
+                                )}
                             </Col>
                         </Row>
                     </Header>
