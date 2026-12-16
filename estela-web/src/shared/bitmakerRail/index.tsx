@@ -5,9 +5,15 @@ import { AuthService } from "../../services";
 
 /*
  * The Bitmaker service rail: the bar on the left that jumps to the other Bitmaker services
- * (Sereno, Datasets, Billing...). It is the launcher's <bitmaker-rail> element, loaded from the
- * launcher at runtime, so it is the same in every service and changes without a release here.
- * Only when the build sets REACT_APP_LAUNCHER_URL; otherwise this renders its children alone.
+ * (Sereno, Datasets, Billing...), the <bitmaker-rail> element of bitmaker-launcher.
+ *
+ * Two ways to get it:
+ *   - Inside the page: the web server (nginx) puts the rail, its rail.js, the cluster's list of
+ *     products and who is signed in into index.html as it goes out, beside the root this app
+ *     renders into (estela-web/nginx/), when the cluster mounts its list. The rail is then
+ *     drawn in the first paint, and this only listens to it.
+ *   - From the launcher, when the page has no rail: loaded at runtime, only when the build sets
+ *     REACT_APP_LAUNCHER_URL; otherwise this renders its children alone.
  *
  * It wraps every route (app.tsx) rather than sitting in each layout, so moving between a project
  * and the settings, which use different layouts, keeps the same rail instead of rebuilding it.
@@ -33,6 +39,11 @@ declare global {
     }
 }
 
+type RailElement = HTMLElement & { accountShown?: boolean };
+
+// The rail the web server put in the page, if it did. The bundle runs after the page is parsed.
+const serverRail = document.querySelector<RailElement>("bitmaker-rail");
+
 // estela's own sign-in pages (AUTH_MODE=local): nobody is signed in there yet.
 const SIGNED_OUT_PATHS = ["/login", "/register", "/forgotPassword", "/resetPassword", "/activatedAccount"];
 
@@ -50,6 +61,8 @@ let listening = false;
 function listenToRail(): void {
     if (listening) return;
     listening = true;
+    // A rail already in the page told it before this listened.
+    railAccountShown = Boolean(document.querySelector<RailElement>("bitmaker-rail")?.accountShown);
     document.addEventListener(ACCOUNT_EVENT, (e) => {
         railAccountShown = Boolean((e as CustomEvent<{ shown?: boolean }>).detail?.shown);
         accountListeners.forEach((cb) => cb(railAccountShown));
@@ -91,7 +104,7 @@ interface BitmakerRailFrameProps {
 
 export const BitmakerRailFrame: React.FC<BitmakerRailFrameProps> = ({ children }) => {
     const { pathname } = useLocation();
-    const show = LAUNCHER_URL !== "" && !SIGNED_OUT_PATHS.includes(pathname);
+    const show = !serverRail && LAUNCHER_URL !== "" && !SIGNED_OUT_PATHS.includes(pathname);
     const account = AUTH_MODE === "oidc";
     const rail = useRef<HTMLElement>(null);
 
@@ -104,7 +117,7 @@ export const BitmakerRailFrame: React.FC<BitmakerRailFrameProps> = ({ children }
 
     // The rail's "Sign out" navigates to the gate itself; estela only forgets its local session.
     useEffect(() => {
-        const el = rail.current;
+        const el = serverRail ?? rail.current;
         if (!el || !account) return;
         el.addEventListener(SIGNOUT_EVENT, forgetSession);
         return () => el.removeEventListener(SIGNOUT_EVENT, forgetSession);

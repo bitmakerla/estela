@@ -1,0 +1,18 @@
+name: Test web rail
+
+# estela-web/nginx/test.sh: the nginx side of the Bitmaker service rail, run in nginx:alpine. It
+# also checks public/index.html keeps the root the rail goes beside.
+on:
+  pull_request:
+    paths:
+      - estela-web/nginx/**
+      - estela-web/public/index.html
+      - .github/workflows/test-web-rail.yml
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    name: nginx side of the service rail
+    steps:
+      - uses: actions/checkout@v4
+      - run: estela-web/nginx/test.sh
