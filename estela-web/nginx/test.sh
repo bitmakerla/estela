@@ -24,7 +24,7 @@ check 'public/index.html keeps <div id="root"></div>, where the rail goes' \
 mkdir -p "$work/html" "$work/list"
 page='<html><head><title>estela</title></head><body><div id="root"></div></body></html>'
 printf '%s' "$page" > "$work/html/index.html"
-echo 'console.log("rail")' > "$work/html/rail.js"
+echo 'console.log("rail")' > "$work/html/rail.0123456789ab.js"
 echo '[{"id": "estela", "name": "Estela & co"}]' > "$work/list/services.json"
 
 docker run -d --name "$name" -p "127.0.0.1:$port:80" \
@@ -42,7 +42,7 @@ get() { # [token]
 has() { printf '%s' "$1" | grep -qF -- "$2"; }
 
 signed_in=$(get "$(token '{"email":"ana@example.com"}')")
-check 'signed in: rail.js in <head>, with its version' has "$signed_in" '<script src="/rail.js?v='
+check 'signed in: the rail by its hashed name in <head>' has "$signed_in" '<script src="/rail.0123456789ab.js"></script></head>'
 check 'signed in: the rail with the email' has "$signed_in" '<bitmaker-rail current="estela" home-url="https://www.bitmaker.la/#ecosystem"'
 check 'signed in: the email' has "$signed_in" 'user-email="ana@example.com"'
 check 'signed in: the list, escaped' has "$signed_in" 'services="[{&quot;id&quot;:&quot;estela&quot;,&quot;name&quot;:&quot;Estela &amp; co&quot;}]"'
@@ -57,7 +57,7 @@ check 'a token that is not one: page unchanged' test "$(get 'abc.d!e.f')" = "$pa
 rm "$work/list/services.json"
 check 'no list of products: page unchanged' test "$(get "$(token '{"email":"ana@example.com"}')")" = "$page"
 echo '[{"id": "estela", "name": "Estela & co"}]' > "$work/list/services.json"
-rm "$work/html/rail.js"
-check 'no rail.js: page unchanged' test "$(get "$(token '{"email":"ana@example.com"}')")" = "$page"
+rm "$work/html/rail.0123456789ab.js"
+check 'no rail.<hash>.js: page unchanged' test "$(get "$(token '{"email":"ana@example.com"}')")" = "$page"
 
 exit "$failed"

@@ -3,16 +3,16 @@
 // (src/shared/bitmakerRail) only listens to it.
 //
 // Only when all three are there:
-//   - /usr/share/nginx/html/rail.js, put in the image by its CI build (bitmaker-cloud-deploy
-//     build-rail.yml, from a bitmaker-launcher tag rail-vX.Y.Z);
+//   - rail.<hash>.js in /usr/share/nginx/html: the CI build (bitmaker-cloud-deploy build-rail.yml,
+//     from a bitmaker-launcher tag rail-vX.Y.Z) puts public/rail.js there, and webpack.config.js
+//     names it by its content;
 //   - the cluster's list of products, mounted at /etc/bitmaker-rail/services.json;
 //   - who is signed in: the gate's ID token in the Authorization header.
 // Otherwise the page goes out unchanged, and the app loads the rail from the launcher.
 
-import crypto from 'crypto';
 import fs from 'fs';
 
-const RAIL_JS = '/usr/share/nginx/html/rail.js';
+const HTML_DIR = '/usr/share/nginx/html';
 const SERVICES_FILE = '/etc/bitmaker-rail/services.json';
 const HOME_URL = 'https://www.bitmaker.la/#ecosystem';
 
@@ -39,9 +39,11 @@ function rail(r) {
     const user = email(r);
     if (!user) return null;
     try {
+        const file = fs.readdirSync(HTML_DIR).find((name) => /^rail\.[0-9a-f]{12}\.js$/.test(name));
+        if (!file) return null;
         return {
             services: JSON.stringify(JSON.parse(fs.readFileSync(SERVICES_FILE, 'utf8'))),
-            version: crypto.createHash('sha1').update(fs.readFileSync(RAIL_JS)).digest('hex').slice(0, 12),
+            src: '/' + file,
             email: user,
         };
     } catch (e) {
@@ -49,13 +51,12 @@ function rail(r) {
     }
 }
 
-// Before </head>: rail.js, not deferred, so the rail is drawn in the first paint. Its URL changes
-// with its content because the cluster's nginx config caches .js files for a year. And the body's
-// margin, which the app's styles only take away once its bundle has run: until then the rail
-// would sit 8px in, and jump.
+// Before </head>: the rail's script, not deferred, so the rail is drawn in the first paint. And
+// the body's margin, which the app's styles only take away once its bundle has run: until then
+// the rail would sit 8px in, and jump.
 function head(r) {
     const on = rail(r);
-    return on ? `<style>body{margin:0}</style><script src="/rail.js?v=${on.version}"></script>` : '';
+    return on ? `<style>body{margin:0}</style><script src="${on.src}"></script>` : '';
 }
 
 // In place of <div id="root"></div> (public/index.html): the rail, and beside it the root the app

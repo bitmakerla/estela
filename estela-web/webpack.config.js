@@ -2,6 +2,31 @@ const HtmlWebPackPlugin = require("html-webpack-plugin");
 const ESLintPlugin = require("eslint-webpack-plugin");
 const Dotenv = require("dotenv-webpack");
 const path = require("path");
+const fs = require("fs");
+const crypto = require("crypto");
+
+// The Bitmaker service rail, when the CI build put public/rail.js: emitted as rail.<hash>.js, a
+// new name for every new rail, because nginx caches .js for a year. nginx/njs/bitmaker-rail.js
+// finds it by that name. During a rollout an old pod answers a new name with a 404 (never cached,
+// gone on a reload), not with its old rail cached under the new name.
+const RAIL_JS = path.resolve(__dirname, "public/rail.js");
+const railPlugin = {
+    apply(compiler) {
+        compiler.hooks.thisCompilation.tap("BitmakerRail", (compilation) => {
+            compilation.hooks.processAssets.tap(
+                { name: "BitmakerRail", stage: compiler.webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL },
+                () => {
+                    const source = fs.readFileSync(RAIL_JS);
+                    const hash = crypto.createHash("sha1").update(source).digest("hex").slice(0, 12);
+                    // As built from its tag: already minified, so webpack leaves it byte for byte.
+                    compilation.emitAsset(`rail.${hash}.js`, new compiler.webpack.sources.RawSource(source), {
+                        minimized: true,
+                    });
+                },
+            );
+        });
+    },
+};
 
 module.exports = (env) => {
     return {
@@ -70,6 +95,7 @@ module.exports = (env) => {
             new ESLintPlugin({
                 extensions: ["js", "jsx", "ts", "tsx"],
             }),
+            ...(fs.existsSync(RAIL_JS) ? [railPlugin] : []),
         ],
     };
 };

@@ -10,7 +10,7 @@ import { AuthService } from "../../services";
  * Two ways to get it:
  *   - Inside the page: the web server (nginx) puts the rail, its rail.js, the cluster's list of
  *     products and who is signed in into index.html as it goes out, beside the root this app
- *     renders into (terraform-deployment, apps/estela/frontend/bitmaker-rail). The rail is then
+ *     renders into (estela-web/nginx/), when the cluster mounts its list. The rail is then
  *     drawn in the first paint, and this only listens to it.
  *   - From the launcher, when the page has no rail: loaded at runtime, only when the build sets
  *     REACT_APP_LAUNCHER_URL; otherwise this renders its children alone.
