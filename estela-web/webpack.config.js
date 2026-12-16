@@ -8,6 +8,8 @@ module.exports = (env) => {
         entry: "./src/index.ts",
         devtool: "inline-source-map",
         output: {
+            // nginx caches .js for a year; a new name on every change makes browsers fetch the new build.
+            filename: "[name].[contenthash].js",
             publicPath: env.publicPath ? `${env.publicPath}` : "http://localhost:3000/",
         },
 
