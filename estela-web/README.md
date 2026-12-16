@@ -23,4 +23,5 @@ The bar on the left that jumps to the other Bitmaker products. Deployed, the web
 into the page as it goes out (`nginx/`: `conf.d/bitmaker-rail.conf` and `njs/bitmaker-rail.js`),
 when the cluster mounts its list of products at `/etc/bitmaker-rail/services.json`; the app
 (`src/shared/bitmakerRail`) then only listens to it. Otherwise the app loads it from the launcher
-(`REACT_APP_LAUNCHER_URL`). After changing `nginx/` or `public/index.html`, run `nginx/test.sh`.
+(`REACT_APP_LAUNCHER_URL`). After changing `nginx/` or `public/index.html`, run `nginx/test.sh`
+(CI runs it too).
